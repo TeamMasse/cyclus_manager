@@ -23,6 +23,7 @@ services:
 
   adminer:
     image: adminer
+    container_name: ergo_adminer
     restart: always
     ports:
       - 8080:8080
@@ -41,6 +42,8 @@ services:
       - redis
     ports:
       - "8000:8000"
+    volumes:
+      - ./training_plans:/api/training_plans:r
     healthcheck:
       test: curl --fail http://localhost:8000/health || exit 1
       interval: 30s
@@ -51,6 +54,7 @@ services:
   # 3. Web Server (Frontend UI)
   web:
     image: zauberzeug/nicegui:latest
+    container_name: ergo_web
     restart: always
     environment:
       - ERGOMETERS_CONFIG=${ERGOMETERS_CONFIG}
