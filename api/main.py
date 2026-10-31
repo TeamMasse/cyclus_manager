@@ -314,6 +314,7 @@ def delete_training_plan(plan_id: int):
         with conn.cursor() as cur:
             cur.execute("DELETE FROM training_plans WHERE id = %s;", (plan_id,))
             conn.commit()
+    os.remove(f"./training_plans/{plan_id}.stages")
     return {"status": "deleted", "id": plan_id}
 
 @app.get("/training_sessions")
