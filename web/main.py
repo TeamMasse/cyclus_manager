@@ -161,7 +161,6 @@ def page_header_title(title):
             "display: block; margin-bottom: 5px; color: white; text-decoration-line: none"
         )
 
-
 def create_api_table(api_url: str, fields: list):
     """
     Creates a NiceGUI editable table linked to a REST API.
@@ -329,8 +328,7 @@ def create_api_table(api_url: str, fields: list):
     # Use a timer to trigger the initial data load right after the UI renders
     ui.timer(0, load_data, once=True)
 
-    return table
-
+    return table, load_data
 
 async def sent_command(api_url: str, command: str | None = None):
     async with httpx.AsyncClient() as client:
@@ -937,7 +935,6 @@ async def training_plans_page():
                 current_plan = res.json().get("id")
                 await write_training_plan_to_file()
                 ui.notify("Training plan created!", color="positive")
-                update_chart()
         else:
             async with httpx.AsyncClient() as client:
                 res = await client.put(
@@ -957,7 +954,8 @@ async def training_plans_page():
                 res.raise_for_status()
                 await write_training_plan_to_file()
                 ui.notify("Training plan updated!", color="info")
-                update_chart()
+            await load_data()
+            update_chart()
 
     async def write_training_plan_to_file():
         global current_plan
@@ -998,6 +996,28 @@ async def training_plans_page():
         current_plan = plan_id
         update_chart()
 
+    async def fix_missing_obsolete_stages_files():
+        plans = await fetch_training_plans()
+        for plan in plans:
+            stages_file_path = f"./training_plans/{plan['id']}.stages"
+            if not os.path.exists(stages_file_path):
+                workout = parse_workout_str(plan["plan"]).flatten()
+                with open(stages_file_path, "w") as f:
+                    f.write(f"stage=0,0,0,0,0,5,0\n")
+                    for duration, power_start, power_end, type_id in workout:
+                        f.write(f"stage=1,{duration},{power_start},{power_end},{type_id},5,0\n")
+                    f.write(f"stage=3\n")
+                ui.notify(f"Created missing .stages file for plan ID {plan['id']}", color="positive")
+        dir_list = os.listdir("./training_plans")
+        for file_name in dir_list:
+            if file_name.endswith(".stages"):
+                plan_id = int(file_name.split(".")[0])
+                if not any(plan["id"] == plan_id for plan in plans):
+                    os.remove(f"./training_plans/{file_name}")
+                    ui.notify(f"Removed obsolete .stages file for plan ID {plan_id}", color="negative")
+
+    ui.button("Fix missing and obsolete .stages files", on_click=lambda: fix_missing_obsolete_stages_files())
+
     user_fields = [
         {"name": "id", "label": "ID", "type": "number", "editable": False},
         {"name": "label", "label": "Label", "type": "text", "default": "New Plan"},
@@ -1023,7 +1043,9 @@ async def training_plans_page():
         },
     ]
 
-    create_api_table(api_url="http://api:8000/training_plans", fields=user_fields)
+    table, load_data = create_api_table(
+        api_url="http://api:8000/training_plans", fields=user_fields
+    )
 
 
 @ui.page("/training_sessions")
