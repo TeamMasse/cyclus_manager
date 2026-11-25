@@ -20,3 +20,4 @@ data/prg/*
 
 data/export/*
 !data/export/
+data/delete
