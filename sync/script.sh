@@ -19,21 +19,19 @@ for ergometer_entry in "${ergometer_entries[@]}"; do
 	ergometer_host_with_port="${ergometer_entry#*:}"
 	ergometer_host="${ergometer_host_with_port%%:*}"
 
-    # IFS='\n' read -r -a delete_files <<< cat /data/delete
-
-    # for file in "${delete_files[@]}"; do
-    #     if [[ -n "${file}" ]]; then
-    #         echo "[$(date)] Deleting ${file} on ${ergometer_name}...${ergometer_host}"
-    #         rm -f "/data/${file}" || echo "[$(date)] Warning: Failed to delete ${file} locally"
-    #         lftp -e "
-    #             set net:timeout 10;
-    #             set net:max-retries 2;
-    #             open ${CYCLUS_USER}:${PASSWORD}@${ergometer_host};
-    #             delete ${file};
-    #             bye;
-    #         " || echo "[$(date)] Warning: Failed to delete ${file} on ${ergometer_name}"
-    #     fi
-    # done
+    while IFS= read -r file <&3 || [[ -n "${file}" ]]; do
+        if [[ -n "${file}" ]]; then
+            echo "[$(date)] Deleting ${file} on ${ergometer_name}...${ergometer_host}"
+            rm -f "/data/${file}" || echo "[$(date)] Warning: Failed to delete ${file} locally"
+            lftp -e "
+                set net:timeout 10;
+                set net:max-retries 2;
+                open ${CYCLUS_USER}:${PASSWORD}@${ergometer_host};
+                quote DELE ${file};
+                bye;
+            " || echo "[$(date)] Warning: Failed to delete ${file} on ${ergometer_name}"
+        fi
+    done 3< /data/delete
 
 	for folder in c2d sys prg export; do
                 case "${DESTINATION:-/}" in
