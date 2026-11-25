@@ -1,7 +1,7 @@
 services:
   # 1. Database
   db:
-    image: postgres:latest
+    image: postgres:18
     container_name: ergo_db
     restart: always
     shm_size: 128mb
