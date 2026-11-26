@@ -1314,15 +1314,9 @@ async def training_sessions_page():
             "editable": False,
         },
         {
-            "name": "average_speed_kmh",
-            "label": "Average Speed (km/h)",
-            "type": "number",
-            "editable": False,
-        },
-        {
-            "name": "average_power_w",
-            "label": "Average Power (W)",
-            "type": "number",
+            "name": "fit_file_path",
+            "label": "FIT File",
+            "type": "string",
             "editable": False,
         },
         {
