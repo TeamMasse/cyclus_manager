@@ -2,7 +2,7 @@
 import os
 import json
 from nicegui import events, app, ui
-import httpx
+import httpx2
 import redis.asyncio as redis
 import re
 import math
@@ -253,7 +253,7 @@ def create_api_table(api_url: str, fields: list):
     # 4. API Handlers
     async def load_data():
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 res = await client.get(api_url)
                 res.raise_for_status()
                 table.rows = res.json()
@@ -271,7 +271,7 @@ def create_api_table(api_url: str, fields: list):
 
         print("Adding new row with data:", new_data)
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 res = await client.post(api_url, json=new_data)
                 res.raise_for_status()
                 created_row = res.json()
@@ -287,7 +287,7 @@ def create_api_table(api_url: str, fields: list):
     async def rename(e: events.GenericEventArguments) -> None:
         row_id = e.args["id"]
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 res = await client.put(f"{api_url}/{row_id}", json=e.args)
                 res.raise_for_status()
                 for row in table.rows:
@@ -302,7 +302,7 @@ def create_api_table(api_url: str, fields: list):
     async def delete(e: events.GenericEventArguments) -> None:
         row_id = e.args["id"]
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 res = await client.delete(f"{api_url}/{row_id}")
                 res.raise_for_status()
                 table.rows[:] = [row for row in table.rows if row["id"] != row_id]
@@ -331,13 +331,13 @@ def create_api_table(api_url: str, fields: list):
     return table, load_data
 
 async def sent_command(api_url: str, command: str | None = None):
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         res = await client.post(str(api_url), json={"command": command})
         res.raise_for_status()
         return res.json()
     
 async def sent_load_plan_command(api_url: str, plan_id: int):
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         res = await client.post(str(api_url), json={"plan_id": plan_id})
         res.raise_for_status()
         return res.json()
@@ -572,14 +572,14 @@ async def page():
 
     chart_state = {}
     with ui.row().classes("w-full"):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             res = await client.get(str("http://api:8000/bicycles"))
             res.raise_for_status()
             bicycle_options = {}
             for bicycle in res.json():
                 bicycle_options[bicycle["id"]] = f"{bicycle['label']}"
 
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             res = await client.get(str("http://api:8000/users"))
             res.raise_for_status()
             athlete_options = {}
@@ -588,7 +588,7 @@ async def page():
                     f"{athlete['first_name']} {athlete['last_name']}"
                 )
         
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             res = await client.get(str("http://api:8000/training_plans"))
             res.raise_for_status()
             training_plan_options = {}
@@ -646,18 +646,32 @@ async def page():
                         ui.notify(str(result))
                         
                     async def start_ergometry(k=key):
-                        result = await sent_command(
-                            f"http://api:8000/api/ergometers/{k}/time"
-                        )
-                        ui.notify(str(result))
-                        result = await sent_command(
-                            f"http://api:8000/api/ergometers/{k}/command", command="ctrl=1"
-                        )
-                        ui.notify(str(result))
-                        result = await sent_command(
-                            f"http://api:8000/api/ergometers/{k}/command", command="save=2"
-                        )
-                        ui.notify(str(result))
+                        try:
+                            await sent_command(
+                                f"http://api:8000/api/ergometers/{k}/time"
+                            )
+                            await sent_command(
+                                f"http://api:8000/api/ergometers/{k}/command", command="ctrl=1"
+                            )
+                            await sent_command(
+                                f"http://api:8000/api/ergometers/{k}/command", command="save=2"
+                            )
+                        except httpx2.HTTPStatusError as exc:
+                            try:
+                                error_body = exc.response.json()
+                            except ValueError:
+                                error_body = None
+                            detail = (
+                                error_body.get("detail")
+                                if isinstance(error_body, dict)
+                                else None
+                            )
+                            ui.notify(
+                                f"Failed to start ergometry: {detail or exc.response.text}",
+                                color="negative",
+                            )
+                            return
+
                         global live_data
                         live_data[key] = {
                             "time": [],
@@ -677,12 +691,14 @@ async def page():
                         }
                         global start_time
                         start_time = math.floor(time.time() * 1000.0)
+                        ui.notify("Ergometry started", color="positive")
                         
                     async def stop_ergometry(k=key):
                         result = await sent_command(
                             f"http://api:8000/api/ergometers/{k}/command", command="ctrl=0"
                         )
                         ui.notify(str(result))
+                        
                         
                     ui.space()
                     ui.button("Load Plan", on_click=load_training_plan)
@@ -916,7 +932,7 @@ async def training_plans_page():
     async def save_training_plan():
         global current_plan
         if current_plan is None:
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 res = await client.post(
                     "http://api:8000/training_plans",
                     json={
@@ -936,7 +952,7 @@ async def training_plans_page():
                 await write_training_plan_to_file()
                 ui.notify("Training plan created!", color="positive")
         else:
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 res = await client.put(
                     f"http://api:8000/training_plans/{current_plan}",
                     json={
@@ -983,7 +999,7 @@ async def training_plans_page():
         chart = ui.echart(build_chart_options(Interval(0, 0, 0))).classes("w-full h-80")
 
     async def fetch_training_plans():
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get("http://api:8000/training_plans")
             return response.json()
 
@@ -1053,7 +1069,7 @@ async def training_sessions_page():
     page_header_title("Training Sessions")
 
     async def fetch_training_sessions():
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get("http://api:8000/training_sessions")
             return response.json()
 
