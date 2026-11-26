@@ -18,6 +18,9 @@ data/c2d/*
 data/prg/*
 !data/prg/
 
+data/fit/*
+!data/fit/
+
 data/export/*
 !data/export/
 data/delete
