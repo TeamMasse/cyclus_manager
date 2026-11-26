@@ -6,3 +6,6 @@ docker run --name pgauto -it \
 	-e POSTGRES_PASSWORD=password \
 	-e PGAUTO_ONESHOT=yes \
 	pgautoupgrade/pgautoupgrade:latest
+
+# dateien löschen
+c2d/261126_1255 TF Interface.c2d
