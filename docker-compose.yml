@@ -44,6 +44,9 @@ services:
       - "8000:8000"
     volumes:
       - ./training_plans:/api/training_plans:r
+      - ./data/c2d:/api/data/c2d:r
+      - ./data/fit:/api/data/fit:rw
+      - ./training_sessions:/api/training_sessions:rw
     healthcheck:
       test: curl --fail http://localhost:8000/health || exit 1
       interval: 30s
