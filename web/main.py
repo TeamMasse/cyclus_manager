@@ -653,9 +653,10 @@ async def page():
                             await sent_command(
                                 f"http://api:8000/api/ergometers/{k}/command", command="ctrl=1"
                             )
-                            await sent_command(
-                                f"http://api:8000/api/ergometers/{k}/command", command="save=2"
-                            )
+                            # await sent_command(
+                            #     f"http://api:8000/api/ergometers/{k}/command", command="save=2"
+                            # )
+                            # not supported netzlaufwerk
                         except httpx2.HTTPStatusError as exc:
                             try:
                                 error_body = exc.response.json()
