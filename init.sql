@@ -35,6 +35,5 @@ CREATE TABLE training_sessions (
     "date" date NOT NULL,
     "duration_s" int NOT NULL,
     "distance_km" real NOT NULL,
-    "average_speed_kmh" real NOT NULL,
-    "average_power_w" real NOT NULL
+    "fit_file_path" character varying(128) NOT NULL
 );
