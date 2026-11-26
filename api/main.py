@@ -1,25 +1,251 @@
 import os
-from datetime import datetime
+import gzip
+from datetime import datetime, timedelta
 import psycopg
 from contextlib import asynccontextmanager
 import asyncio
 import json
 import uuid
 import redis.asyncio as redis
+from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from watchdog.observers import Observer
+from watchdog.events import FileSystemEventHandler
+from fit_tool import FitFileBuilder
+from fit_tool.profile.messages.event_message import EventMessage
+from fit_tool.profile.messages.session_message import SessionMessage
+from fit_tool.profile.messages.file_id_message import FileIdMessage
+from fit_tool.profile.messages.record_message import RecordMessage
+from fit_tool.profile.profile_type import FileType, Manufacturer, Event, EventType, Sport
+from io import BytesIO
+import pandas as pd
+from lxml import etree
+
+WATCH_DIR = "/api/data/c2d"
+FIT_OUTPUT_DIR = "/api/data/fit"
 
 # Global Redis client
 redis_client = None
 ENV_DATABASE_URL = os.getenv("DATABASE_URL")
+
+class ErgometerFileHandler(FileSystemEventHandler):
+    def __init__(self, loop: asyncio.AbstractEventLoop, queue: asyncio.Queue):
+        self.loop = loop
+        self.queue = queue
+
+    def _enqueue_if_valid(self, path_str: str):
+        path = Path(path_str)
+        # Ignore the output /data/fit directory, temp lftp files, and non-XML files
+        if FIT_OUTPUT_DIR in str(path) or path.name.startswith("."):
+            return
+        if path.suffix.lower() in {".xml", ".c2"}:  # adjust extension if needed
+            self.loop.call_soon_threadsafe(self.queue.put_nowait, str(path))
+
+    def on_closed(self, event):
+        # Fires on Linux once lftp finishes writing and closes the file
+        if not event.is_directory:
+            self._enqueue_if_valid(event.src_path)
+
+    def on_moved(self, event):
+        # lftp often downloads to a temp file and renames it upon completion
+        if not event.is_directory:
+            self._enqueue_if_valid(event.dest_path)
+            
+def parse_proprietary_xml(xml_path: str) -> tuple[dict, list[dict]]:
+    print(f"Parsing XML: {xml_path}")
+    with open(xml_path, 'rb') as f:
+        raw = f.read()
+    print(f"Read {len(raw)} bytes from {xml_path}")
+    print(f"First 200 bytes: {raw[:200]}")
+    b=raw
+    print(f"First 200 bytes: {b[:20]}")
+    b = b[3:]
+    try:
+        s = b.decode('utf-8')
+    except Exception:
+        s = b.decode('utf-8', errors='replace')
+    print(f"Decoded string length: {len(s)}")
+    print(f"first 200 chars: {s[:200]}")
+    
+    # Try lxml with recover if available
+    print("Using lxml for XML parsing")
+    parser = etree.XMLParser(recover=True)
+    root = etree.fromstring(s.encode('utf-8'), parser=parser)
+    # except Exception:
+    #     # fallback: return decoded string
+        
+    #     print("Failed to parse XML with lxml, returning raw string")
+    #     root = None
+    print(parser.error_log)
+    
+    print("Parsed XML with lxml")
+    print(" ")
+    print("Root tag:", root.tag)
+    print("Root attributes:", root.attrib)
+    
+    # The XML document has ``body`` as its root element, with athlete nested
+    # under ``body/C2D/System``.
+    athlete = root.find("C2D/System/Athlete")
+    '''<Athlete id="0">
+      <Firstname>Michael</Firstname>
+      <Name>W</Name>
+      <Sex>1</Sex>
+      <DoB>2/23/1988 12:00:00 AM</DoB>
+      <Area>0.44</Area>
+      <Weight>72.00005</Weight>
+      <Height>1.819998</Height>
+      <Cw>0.715</Cw>'''
+    with psycopg.connect(ENV_DATABASE_URL) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM users WHERE first_name = %s and last_name = %s and date_of_birth = %s and gender = %s and body_weight_kg = %s and body_height_m = %s and drag_area_m2 = %s and drag_coefficient = %s;", (athlete.find("Firstname").text, athlete.find("Name").text, athlete.find("DoB").text, athlete.find("Sex").text, athlete.find("Weight").text, athlete.find("Height").text, athlete.find("Area").text, athlete.find("Cw").text))
+                rows = cur.fetchall()
+    athlete_id = rows[0][0] if rows else None
+    bicycle = root.find("C2D/System/CycleData")
+    '''<CycleData id="0">
+      <crank>0.1725</crank>
+      <perim>2.113</perim>
+      <weight>8</weight>
+      <front>53</front>
+      <rear>13</rear>
+      <fix>True</fix>
+    </CycleData>'''
+    with psycopg.connect(ENV_DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+                    cur.execute("SELECT id FROM bicycles WHERE crank_length_m = %s AND weight_kg = %s AND chainring_size = %s AND sprocket_size = %s;", (bicycle.find("crank").text, bicycle.find("weight").text, bicycle.find("front").text, bicycle.find("rear").text))
+                    rows = cur.fetchall()
+    bicycle_id = rows[0][0] if rows else None
+    training = root.find("C2D/Training")
+    '''<Training>
+    <Date>11/12/2007 4:04:03 PM</Date>
+    <Data>StageIndex;idTime;idDistance;idRevolutions;idWork;idCadence;idHeartrate;idSpeed;idTransmission;idPedalForce;idPower;idInclination;idWorkPerBeat
+0;0;0;0;0;70.0;132;36.2;8.61;49;62;-2.05;28
+0;130;0;0;10;71.0;132;36.6;8.61;49;63;-2.09;29
+0;250;0;0;20;71.0;132;36.9;8.61;65;84</Data></Training>'''
+    Data_text = training.find("Data").text
+    data = pd.read_csv(BytesIO(Data_text.encode('utf-8')), sep=';', header=0)
+    header = {
+        "user_id": athlete_id,
+        "bicycle_id": bicycle_id,
+        "start_timestamp": datetime.strptime(training.find("Date").text, "%m/%d/%Y %I:%M:%S %p"),
+        "training_plan_id": None,  # TODO This would need to be determined based on your logic
+        "duration_s": int(data["idTime"].iloc[-1]/1000),
+        "distance_m": float(data["idDistance"].iloc[-1]),
+        "fit_file_path": str(Path(xml_path).with_suffix(".fit").relative_to(WATCH_DIR)),
+    }
+    samples = []
+    for _, row in data.iterrows():
+        sample = {
+            "timestamp": header["start_timestamp"] + timedelta(milliseconds=row["idTime"]),
+            "distance_m": float(row["idDistance"]),
+            "cadence_rpm": float(row["idCadence"]),
+            "heart_rate_bpm": float(row["idHeartrate"]),
+            "speed_kmh": float(row["idSpeed"]),
+            "pedal_force_n": float(row["idPedalForce"]),
+            "power_w": float(row["idPower"]),
+            "inclination_percent": float(row["idInclination"]),
+        }
+        samples.append(sample)
+
+    return header, samples
+    
+
+def convert_xml_to_fit(xml_path: str, output_fit_path: str) -> dict:
+    # parse_proprietary_xml() is your XML extraction logic
+    header, samples = parse_proprietary_xml(xml_path) 
+
+    builder = FitFileBuilder(auto_define=True, min_string_size=50)
+
+    # 1. File ID Header
+    file_id = FileIdMessage()
+    file_id.type = FileType.ACTIVITY
+    file_id.manufacturer = Manufacturer.DEVELOPMENT
+    file_id.time_created = int(header["start_timestamp"].timestamp() * 1000)
+    builder.add(file_id)
+    
+    message = EventMessage()
+    message.event = Event.TIMER
+    message.event_type = EventType.START
+    message.timestamp = int(header["start_timestamp"].timestamp() * 1000)
+    builder.add(message)
+
+    records = []
+    for sample in samples:
+        record = RecordMessage()
+        record.timestamp = sample["timestamp"].timestamp() * 1000  # convert to milliseconds
+        record.distance = sample["distance_m"]
+        record.cadence = sample["cadence_rpm"]
+        record.heart_rate = sample["heart_rate_bpm"]
+        record.speed = sample["speed_kmh"] / 3.6  # convert km/h to m/s
+        record.power = sample["power_w"]
+        record.grade = sample["inclination_percent"]
+        records.append(record)
+    
+    builder.add_all(records)
+    
+    message = EventMessage()
+    message.event = Event.TIMER
+    message.event_type = EventType.STOP
+    message.timestamp = samples[-1]["timestamp"].timestamp() * 1000  # convert to milliseconds
+    builder.add(message)
+    
+    # 3. Session Summary
+    # session = SessionMessage()
+    # session.sport = Sport.CYCLING
+    # session.event = Event.ACTIVITY
+    # session.start_time = header["start_timestamp"].timestamp() * 1000
+    # session.end_time = samples[-1]["timestamp"].timestamp() * 1000
+    # session.total_elapsed_time = float(header["duration_s"])
+    # builder.add(session)
+
+    fit_file = builder.build()
+    os.makedirs(os.path.dirname(output_fit_path), exist_ok=True)
+    fit_file.to_file(output_fit_path)
+
+    return header
+
+async def process_queue(queue: asyncio.Queue):
+    while True:
+        xml_path = await queue.get()
+        try:
+            fit_path = xml_path.replace(WATCH_DIR, FIT_OUTPUT_DIR, 1)
+            fit_path = str(Path(fit_path).with_suffix(".fit"))
+
+            # 1. Convert XML -> .fit
+            session = await asyncio.to_thread(convert_xml_to_fit, xml_path, fit_path)
+            # 2. Upsert into Postgres 'sessions' table
+            await asyncio.to_thread(create_training_session, session)
+            print(f"[Parser] Processed {xml_path} -> {fit_path}")
+        except Exception as e:
+            print(f"[Parser] Failed to process {xml_path}: {e}")
+        finally:
+            queue.task_done()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global redis_client
     redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     redis_client = redis.from_url(redis_url)
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue()
+
+    # Optional: catch any files synced while the api container was down
+    for existing in Path(WATCH_DIR).rglob("*"):
+        if existing.is_file() and FIT_OUTPUT_DIR not in str(existing) and existing.suffix.lower() in {".xml", ".c2d"}:
+            expected_fit = Path(str(existing).replace(WATCH_DIR, FIT_OUTPUT_DIR, 1)).with_suffix(".fit")
+            if not expected_fit.exists():
+                queue.put_nowait(str(existing))
+
+    observer = Observer()
+    observer.schedule(ErgometerFileHandler(loop, queue), WATCH_DIR, recursive=True)
+    observer.start()
+
+    worker_task = asyncio.create_task(process_queue(queue))
     yield
     await redis_client.close()
+    observer.stop()
+    observer.join()
+    worker_task.cancel()
 
 app = FastAPI(lifespan=lifespan)
 
@@ -321,6 +547,32 @@ def delete_training_plan(plan_id: int):
 def list_training_sessions():
     with psycopg.connect(ENV_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT training_sessions.id,users.first_name,bicycles.label,training_plans.label,training_sessions.date,training_sessions.duration_s,training_sessions.distance_km,training_sessions.average_speed_kmh,training_sessions.average_power_w FROM training_sessions join users on training_sessions.user_id = users.id join bicycles on training_sessions.bicycle_id = bicycles.id join training_plans on training_sessions.training_plan_id = training_plans.id;")
+            cur.execute("SELECT training_sessions.id,users.first_name,bicycles.label,training_plans.label,training_sessions.date,training_sessions.duration_s,training_sessions.distance_km,training_sessions.fit_file_path FROM training_sessions join users on training_sessions.user_id = users.id join bicycles on training_sessions.bicycle_id = bicycles.id join training_plans on training_sessions.training_plan_id = training_plans.id;")
             rows = cur.fetchall()
-    return [{"id": row[0], "user_id": row[1], "bicycle_id": row[2], "training_plan_id": row[3], "date": row[4], "duration_s": row[5], "distance_km": row[6], "average_speed_kmh": row[7], "average_power_w": row[8]} for row in rows]
+    return [{"id": row[0], "user_id": row[1], "bicycle_id": row[2], "training_plan_id": row[3], "date": row[4], "duration_s": row[5], "distance_km": row[6], "fit_file_path": row[7]} for row in rows]
+
+@app.post("/training_sessions")
+def create_training_session(session: dict):
+    with psycopg.connect(ENV_DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                '''
+                INSERT INTO training_sessions
+                ("user_id", "bicycle_id", "training_plan_id", "date", "duration_s", "distance_km", "fit_file_path")
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING "id";
+                ''',
+                (
+                    session["user_id"],
+                    session["bicycle_id"],
+                    session["training_plan_id"],
+                    session["start_timestamp"],
+                    session["duration_s"],
+                    session["distance_m"]/1000.0,
+                    session["fit_file_path"]
+                ),
+            )
+            session_id = cur.fetchone()[0]
+            conn.commit()
+    return {"id": session_id, **session}
+
