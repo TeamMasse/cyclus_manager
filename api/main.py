@@ -9,6 +9,7 @@ import uuid
 import redis.asyncio as redis
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
@@ -537,9 +538,44 @@ def delete_training_plan(plan_id: int):
 def list_training_sessions():
     with psycopg.connect(ENV_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT training_sessions.id,users.first_name,bicycles.label,training_plans.label,training_sessions.date,training_sessions.duration_s,training_sessions.distance_km,training_sessions.fit_file_path FROM training_sessions join users on training_sessions.user_id = users.id join bicycles on training_sessions.bicycle_id = bicycles.id join training_plans on training_sessions.training_plan_id = training_plans.id;")
+            cur.execute("SELECT * FROM training_sessions;")
             rows = cur.fetchall()
+            for i in range(len(rows)):
+                rows[i] = list(rows[i])
+                if rows[i][1] is not None:
+                    cur.execute("SELECT first_name, last_name FROM users WHERE id = %s;", (rows[i][1],))
+                    user_row = cur.fetchone()
+                    if user_row:
+                        rows[i][1] = f"{user_row[0]} {user_row[1]}"
+                if rows[i][2] is not None:
+                    cur.execute("SELECT label FROM bicycles WHERE id = %s;", (rows[i][2],))
+                    bicycle_row = cur.fetchone()
+                    if bicycle_row:
+                        rows[i][2] = bicycle_row[0]
+                if rows[i][3] is not None:
+                    cur.execute("SELECT label FROM training_plans WHERE id = %s;", (rows[i][3],))
+                    plan_row = cur.fetchone()
+                    if plan_row:
+                        rows[i][3] = plan_row[0]
     return [{"id": row[0], "user_id": row[1], "bicycle_id": row[2], "training_plan_id": row[3], "date": row[4], "duration_s": row[5], "distance_km": row[6], "fit_file_path": row[7]} for row in rows]
+
+@app.get("/training_sessions/{session_id}/download")
+def download_training_session(session_id: int):
+    with psycopg.connect(ENV_DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT fit_file_path FROM training_sessions WHERE id = %s;", (session_id,))
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Training session not found")
+            file_path = Path(FIT_OUTPUT_DIR) / row[0]
+            if not file_path.exists():
+                raise HTTPException(status_code=404, detail="FIT file not found")
+            filename = file_path.name
+    return FileResponse(
+        path=file_path,
+        filename=filename,  # Sets Content-Disposition header
+        media_type="application/octet-stream"  # Force download instead of display
+    )
 
 @app.post("/training_sessions")
 def create_training_session(session: dict):
