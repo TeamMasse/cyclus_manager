@@ -188,15 +188,6 @@ def convert_xml_to_fit(xml_path: str, output_fit_path: str) -> dict:
     message.event_type = EventType.STOP
     message.timestamp = samples[-1]["timestamp"].timestamp() * 1000  # convert to milliseconds
     builder.add(message)
-    
-    # 3. Session Summary
-    # session = SessionMessage()
-    # session.sport = Sport.CYCLING
-    # session.event = Event.ACTIVITY
-    # session.start_time = header["start_timestamp"].timestamp() * 1000
-    # session.end_time = samples[-1]["timestamp"].timestamp() * 1000
-    # session.total_elapsed_time = float(header["duration_s"])
-    # builder.add(session)
 
     fit_file = builder.build()
     os.makedirs(os.path.dirname(output_fit_path), exist_ok=True)
