@@ -599,19 +599,34 @@ async def page():
             with ui.card().classes("flex-1"):
                 with ui.row().classes("w-full items-center"):
                     ui.label(f"{key}").style("font-size: 24px;")
-                    ui.label(f"{ip[:-6]}").style("font-size: 14px; color: gray;")
+                    ui.label(f"{ip.split(':')[0]}").style("font-size: 14px; color: gray;")
+
+                    async def check_slave(k=key):
+                        result = await sent_command(
+                            f"http://api:8000/api/ergometers/{k}/command", command="slave?"
+                        )
+                        return int(result["response"][-1:])
+
+                    slave_state = {}
+                    slave_state[key] = 0
+                    try:
+                        slave_state[key] = await check_slave(key)
+                    except Exception as e:
+                        print(f"Error checking slave state for {key}: {e}")
 
                     async def set_slave(k=key):
                         result = await sent_command(
                             f"http://api:8000/api/ergometers/{k}/command", command="slave=3"
                         )
                         ui.notify(str(result))
+                        await update_slave_labels()
                         
                     async def set_free(k=key):
                         result = await sent_command(
                             f"http://api:8000/api/ergometers/{k}/command", command="slave=0"
                         )
                         ui.notify(str(result))
+                        await update_slave_labels()
 
                     async def set_time(k=key):
                         result = await sent_command(
@@ -619,10 +634,33 @@ async def page():
                         )
                         ui.notify(str(result))
 
+                    async def ping(ip: str):
+                        try:
+                            result = await sent_command(
+                                f"http://api:8000/api/ergometers/{key}/command", command="version?"
+                            )
+                        except Exception as e:
+                            ping_dot.style(replace=f"font-size: 80px; line-height: 0; height: 0; overflow: visible; color: red;")
+                            return
+                        reachable = str(result["response"]).__contains__("4.")
+                        ui.notify(str(result))
+                        ping_dot.style(replace=f"font-size: 80px; line-height: 0; height: 0; overflow: visible; color: {'green' if reachable else 'red'};")
+
                     ui.space()
-                    ui.button("Set slave", on_click=set_slave)
-                    ui.button("Set free", on_click=set_free)
-                    ui.button("Set time", on_click=set_time)                   
+                    ping_dot = ui.label("•").style("font-size: 80px; line-height: 0; height: 0; overflow: visible; color: red;")
+                    ui.timer(0.5, lambda ip=ip: ping(ip))
+                    ui.button("Set time", on_click=set_time)
+                    free_label = ui.label("free").style(f"color: {"gray" if slave_state[key]!=0 else "green"};")
+                    ui.switch(on_change=lambda e, k=key: set_slave(k) if e.value else set_free(k)).props("color=secondary").classes("q-mr-sm")
+                    slave_label = ui.label("slave").style(f"color: {"gray" if slave_state[key]==0 else "red"};")
+
+                    async def update_slave_labels():
+                        try:
+                            slave_state[key] = await check_slave(key)
+                        except Exception as e:
+                            print(f"Error checking slave state for {key}: {e}")
+                        free_label.style(replace=f"color: {'green' if slave_state[key] == 0 else 'gray'};")
+                        slave_label.style(replace=f"color: {'red' if slave_state[key] == 3 else 'gray'};")
 
                 with ui.row().classes("w-full items-center"):
                     athlete_select = ui.select(athlete_options, label="Athlete", value=1).classes("w-50")
