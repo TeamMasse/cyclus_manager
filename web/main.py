@@ -595,10 +595,11 @@ async def page():
             for plan in res.json():
                 training_plan_options[plan["id"]] = f"{plan['label']}"
 
-        for key, _ in ERGOMETERS_CONFIG.items():
+        for key, ip in ERGOMETERS_CONFIG.items():
             with ui.card().classes("flex-1"):
                 with ui.row().classes("w-full items-center"):
                     ui.label(f"{key}").style("font-size: 24px;")
+                    ui.label(f"{ip[:-6]}").style("font-size: 14px; color: gray;")
 
                     async def set_slave(k=key):
                         result = await sent_command(
