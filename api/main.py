@@ -149,7 +149,6 @@ def parse_proprietary_xml(xml_path: str) -> tuple[dict, list[dict]]:
 
     return header, samples
     
-
 def convert_xml_to_fit(xml_path: str, output_fit_path: str) -> dict:
     # parse_proprietary_xml() is your XML extraction logic
     header, samples = parse_proprietary_xml(xml_path) 
