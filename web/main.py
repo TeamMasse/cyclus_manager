@@ -3,6 +3,7 @@ import os
 import json
 from nicegui import events, app, ui
 import httpx2
+from fastapi.responses import Response
 import redis.asyncio as redis
 import re
 import math
@@ -223,13 +224,13 @@ def create_api_table(api_url: str, fields: list):
         if not editable:
             body_html += f"""
         <q-td key="{field_name}" :props="props">
-            {{{{ props.row.{field_name} }}}}
+            {{{{ props.row.{field_name} ?? 'NULL' }}}}
         </q-td>
         """
         else:
             body_html += f"""
         <q-td key="{field_name}" :props="props">
-            {{{{ props.row.{field_name} }}}}
+            {{{{ props.row.{field_name} ?? 'NULL' }}}}
             <q-popup-edit v-model="props.row.{field_name}" v-slot="scope"
                 @update:model-value="() => $parent.$emit('rename', props.row)"
             >
@@ -341,6 +342,24 @@ async def sent_load_plan_command(api_url: str, plan_id: int):
         res = await client.post(str(api_url), json={"plan_id": plan_id})
         res.raise_for_status()
         return res.json()
+
+
+@app.get("/training_sessions/{session_id}/download")
+async def download_training_session(session_id: int):
+    async with httpx2.AsyncClient() as client:
+        res = await client.get(
+            f"http://api:8000/training_sessions/{session_id}/download"
+        )
+        return Response(
+            content=res.content,
+            status_code=res.status_code,
+            media_type=res.headers.get("content-type"),
+            headers={
+                key: value
+                for key, value in res.headers.items()
+                if key.lower() == "content-disposition"
+            },
+        )
 
 
 class WorkoutNode:
@@ -634,10 +653,10 @@ async def page():
                         )
                         ui.notify(str(result))
 
-                    async def ping(ip: str):
+                    async def ping(k=key):
                         try:
                             result = await sent_command(
-                                f"http://api:8000/api/ergometers/{key}/command", command="version?"
+                                f"http://api:8000/api/ergometers/{k}/command", command="version?"
                             )
                         except Exception as e:
                             ping_dot.style(replace=f"font-size: 80px; line-height: 0; height: 0; overflow: visible; color: red;")
@@ -648,7 +667,7 @@ async def page():
 
                     ui.space()
                     ping_dot = ui.label("•").style("font-size: 80px; line-height: 0; height: 0; overflow: visible; color: red;")
-                    ui.timer(0.5, lambda ip=ip: ping(ip))
+                    ui.timer(5, lambda k=key: ping(k))
                     ui.button("Set time", on_click=set_time)
                     free_label = ui.label("free").style(f"color: {"gray" if slave_state[key]!=0 else "green"};")
                     ui.switch(on_change=lambda e, k=key: set_slave(k) if e.value else set_free(k)).props("color=secondary").classes("q-mr-sm")
@@ -1364,6 +1383,15 @@ async def training_sessions_page():
             "type": "action",
             "align": "right",
             "handler": lambda e: view_session(e.args),
+        },
+        {
+            "name": "download",
+            "label": "",
+            "type": "action",
+            "align": "right",
+            "handler": lambda e: ui.download(
+                f"/training_sessions/{e.args}/download"
+            ),
         },
     ]
 
