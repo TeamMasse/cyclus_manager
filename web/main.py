@@ -656,13 +656,12 @@ async def page():
                     async def ping(k=key):
                         try:
                             result = await sent_command(
-                                f"http://api:8000/api/ergometers/{k}/command", command="version?"
+                                f"http://api:8000/api/ergometers/{k}/command", command="vers?"
                             )
                         except Exception as e:
                             ping_dot.style(replace=f"font-size: 80px; line-height: 0; height: 0; overflow: visible; color: red;")
                             return
                         reachable = str(result["response"]).__contains__("4.")
-                        ui.notify(str(result))
                         ping_dot.style(replace=f"font-size: 80px; line-height: 0; height: 0; overflow: visible; color: {'green' if reachable else 'red'};")
 
                     ui.space()
