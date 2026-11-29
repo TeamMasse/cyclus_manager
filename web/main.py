@@ -1173,6 +1173,8 @@ async def training_plans_page():
     
     - Pedalkraft `300s@200N` (300 Sekunden...(s) bei 200 Newton)
 
+    Wenn Einheit $\in\{$W,N,I$\}$ weggelassen dann wird Leistung...W angenommen.
+    
     Andere Dauereinheiten:
     
     - Minuten `5S@200W` (5 Minuten...(M) bei 200 Watt...(W))
@@ -1185,7 +1187,7 @@ async def training_plans_page():
     
     - Kilojoule `3J@200W` (3 Kilojoule...(J) bei 200 Watt...(W))
 
-    Wenn Einheit $\in\{\text{W,N,I}\}$ weggelassen dann wird Leistung...W angenommen.
+    Wenn Einheit $\in\{$s,S,m,M,j,J$\}$ weggelassen dann wird Leistung...W angenommen.
 
     Nichtkonstante Intervalformen:
     

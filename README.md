@@ -16,6 +16,8 @@ Andere Kontrollvariablen:
 - Steigung(Inclination) `300s@5I` (300 Sekunden...(s) bei 5% Steigung)
 - Pedalkraft `300s@200N` (300 Sekunden...(s) bei 200 Newton)
 
+Wenn Einheit $\in\{\text{W,N,I}\}$ weggelassen dann wird Leistung...W angenommen.
+
 Andere Dauereinheiten:
 - Minuten `5S@200W` (5 Minuten...(M) bei 200 Watt...(W))
 - Meter `300m@200W` (300 Meter...(m) bei 200 Watt...(W))
@@ -23,7 +25,7 @@ Andere Dauereinheiten:
 - Joule `300j@200W` (300 Joule...(j) bei 200 Watt...(W))
 - Kilojoule `3J@200W` (3 Kilojoule...(J) bei 200 Watt...(W))
 
-Wenn Einheit $\in\{\text{W,N,I}\}$ weggelassen dann wird Leistung...W angenommen.
+Wenn Einheit $\in\{\text{s,S,m,M,j,J}\}$ weggelassen dann wird Leistung...W angenommen.
 
 Nichtkonstante Intervalformen:
 - Rampe `300s@100-300W_1`
