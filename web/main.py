@@ -386,27 +386,53 @@ class WorkoutNode:
         pass
 
 
+
+LOAD_TYPE_CODES = {"W": 5, "N": 4, "I": 6}
+LOAD_TYPE_MARKERS = {code: marker for marker, code in LOAD_TYPE_CODES.items()}
+
+UNIT_TYPE_CODES = {"s": 0, "S": 1, "m": 2, "M": 3, "J": 4, "j": 5}
+UNIT_TYPE_MARKERS = {code: marker for marker, code in UNIT_TYPE_CODES.items()}
+
+
 class Interval(WorkoutNode):  # (Assuming WorkoutNode handles +, *, and -)
-    def __init__(self, duration, power_start, power_end, type_id=0):
+    def __init__(self, duration, power_start, power_end, type_id=0, load_type=5, unit_type=0):
         self.duration = duration
         self.power_start = power_start
         self.power_end = power_end
         self.type_id = int(type_id)
+        self.load_type = int(load_type)
+        self.unit_type = unit_type
 
     def __str__(self):
         # Format the suffix
         suffix = f"_{self.type_id}" if self.type_id != 0 else ""
+        load_marker = LOAD_TYPE_MARKERS[self.load_type]
+        unit_marker = UNIT_TYPE_MARKERS[self.unit_type]
 
-        # If flat load, format normally: 30s@380W
+        # Flat loads omit the end value.
         if self.power_start == self.power_end:
-            return f"{self.duration}s@{self.power_start}W{suffix}"
+            return (
+                f"{self.duration}{unit_marker}@{self.power_start}"
+                f"{load_marker}{suffix}"
+            )
 
-        # If ramp/wave, format with hyphen: 60s@100-200W_1
-        return f"{self.duration}s@{self.power_start}-{self.power_end}W{suffix}"
+        # Ramps and waves include both load values.
+        return (
+            f"{self.duration}{unit_marker}@{self.power_start}-{self.power_end}"
+            f"{load_marker}{suffix}"
+        )
 
     def flatten(self):
-        # Your unroller now receives a 4-tuple for every interval
-        return [(self.duration, self.power_start, self.power_end, self.type_id)]
+        return [
+            (
+                self.duration,
+                self.power_start,
+                self.power_end,
+                self.type_id,
+                self.load_type,
+                self.unit_type,
+            )
+        ]
 
     def __sub__(self, other):
         return None
@@ -904,15 +930,24 @@ async def training_plans_page():
 
     def parse_interval_type(match):
         duration = match.group(1)
-        power_start = match.group(2)
+        power_start = match.group(3)
+        unit_type = UNIT_TYPE_CODES[match.group(2) or "s"]
 
-        # Group 3 is the optional end power. If missing, it's a flat interval!
-        power_end = match.group(3) if match.group(3) else power_start
+        # Group 4 is the optional end power. If missing, it's a flat interval!
+        power_end = match.group(4) if match.group(4) else power_start
 
-        # Group 4 is the optional ID
-        type_id = match.group(4) if match.group(4) else "0"
+        # Groups 5 and 6 are the optional load marker and ID.
+        load_type = LOAD_TYPE_CODES[match.group(5) or "W"]
+        type_id = (
+            match.group(6)
+            if match.group(6)
+            else ("1" if power_end != power_start else "0")
+        )
 
-        return f"Interval({duration}, {power_start}, {power_end}, {type_id})"
+        return (
+            f"Interval({duration}, {power_start}, {power_end}, "
+            f"{type_id}, {load_type}, {unit_type})"
+        )
 
     def parse_workout_str(workout_str: str) -> WorkoutNode:
         if not workout_str:
@@ -920,14 +955,16 @@ async def training_plans_page():
         allowed_names = {"Interval": Interval, "__builtins__": {}}
         workout_str = workout_str.replace("--", " -1")
         internal_str = re.sub(
-            r"(\d+)s?@(\d+)(?:-(\d+))?W?(?:_(\d+))?", parse_interval_type, workout_str
+            r"(\d+)([sSmMJj])?@(\d+)(?:-(\d+))?([WNI])?(?:_(\d+))?",
+            parse_interval_type,
+            workout_str,
         )
         return eval(internal_str, allowed_names)
 
     def flatten_to_data(flattened):
         time = 0
         data = [(0, 0)]
-        for duration, start, end, type_id in flattened:
+        for duration, start, end, type_id, _load_type, _unit_type in flattened:
             if type_id in [0, 1]:  # flat/ramp interval
                 data.append((time, start))
                 time += duration
@@ -1035,9 +1072,12 @@ async def training_plans_page():
         global current_plan
         workout = parse_workout_str(workout_str.value).flatten()
         with open(f"./training_plans/{current_plan}.stages", "w") as f:
-            f.write(f"stage=0,0,0,0,0,5,0\n")
-            for duration, power_start, power_end, type_id in workout:
-                f.write(f"stage=1,{duration},{power_start},{power_end},{type_id},5,0\n")
+            f.write(f"stage=0,0,0,0,0,{workout[0][4]},0\n")
+            for duration, power_start, power_end, type_id, load_type, unit_type in workout:
+                f.write(
+                    f"stage=1,{duration},{power_start},{power_end},"
+                    f"{type_id},{load_type},{unit_type}\n"
+                )
             f.write(f"stage=3\n")
         ui.notify(f"Training plan written to ./training_plans/{current_plan}.stages")
 
@@ -1077,9 +1117,11 @@ async def training_plans_page():
             if not os.path.exists(stages_file_path):
                 workout = parse_workout_str(plan["plan"]).flatten()
                 with open(stages_file_path, "w") as f:
-                    f.write(f"stage=0,0,0,0,0,5,0\n")
-                    for duration, power_start, power_end, type_id in workout:
-                        f.write(f"stage=1,{duration},{power_start},{power_end},{type_id},5,0\n")
+                    f.write(f"stage=0,0,0,0,0,{workout[0][4]},0\n")
+                    for duration, power_start, power_end, type_id, load_type, unit_type in workout:
+                        f.write(
+                            f"stage=1,{duration},{power_start},{power_end},{type_id},{load_type},{unit_type}\n"
+                        )
                     f.write(f"stage=3\n")
                 ui.notify(f"Created missing .stages file for plan ID {plan['id']}", color="positive")
         dir_list = os.listdir("./training_plans")
@@ -1120,6 +1162,47 @@ async def training_plans_page():
     table, load_data = create_api_table(
         api_url="http://api:8000/training_plans", fields=user_fields
     )
+    
+    ui.markdown("""
+    # Workout String Format:
+    Einfacher Intervall `300s@200W` (300 Sekunden...(s) bei 200 Watt...(W))
+    
+    Andere Kontrollvariablen:
+    
+    - Steigung(Inclination) `300s@5I` (300 Sekunden...(s) bei 5% Steigung)
+    
+    - Pedalkraft `300s@200N` (300 Sekunden...(s) bei 200 Newton)
+
+    Andere Dauereinheiten:
+    
+    - Minuten `5S@200W` (5 Minuten...(M) bei 200 Watt...(W))
+    
+    - Meter `300m@200W` (300 Meter...(m) bei 200 Watt...(W))
+    
+    - Kilometer `3M@200W` (3 Kilometer...(M) bei 200 Watt...(W))
+    
+    - Joule `300j@200W` (300 Joule...(j) bei 200 Watt...(W))
+    
+    - Kilojoule `3J@200W` (3 Kilojoule...(J) bei 200 Watt...(W))
+
+    Wenn Einheit $\in\{\text{W,N,I}\}$ weggelassen dann wird Leistung...W angenommen.
+
+    Nichtkonstante Intervalformen:
+    
+    - Rampe `300s@100-300W_1`
+    
+    - Halbwelle `300s@100-300W_2`
+    
+    - Vollwelle `300s@100-300W_3`
+
+    Wenn Intervallform nicht extra angegeben wird Rampe angenommen.
+
+    Aneinanderreihung durch `+` z.B. `150s@100W+150s@300W`
+    
+    Wiederholungen durch `*` z.B. `3*(150s@100W+150s@300W)`
+    
+    Um letztes Intervall einer Wiederholung wegzulassen `--` z.B. 3*(150s@100W+150s@300W)-- sind 5 Intervalle jeweils 150s lang bei 100W,300W,100W,300W,100W
+    """, extras=['latex']).style("width: 800px; margin: 10px auto 0;")
 
 
 @ui.page("/training_sessions")
