@@ -642,6 +642,7 @@ async def page():
 
         for key, ip in ERGOMETERS_CONFIG.items():
             with ui.card().classes("flex-1"):
+                #title row
                 with ui.row().classes("w-full items-center"):
                     ui.label(f"{key}").style("font-size: 24px;")
                     ui.label(f"{ip.split(':')[0]}").style("font-size: 14px; color: gray;")
@@ -706,6 +707,7 @@ async def page():
                         free_label.style(replace=f"color: {'green' if slave_state[key] == 0 else 'gray'};")
                         slave_label.style(replace=f"color: {'red' if slave_state[key] == 3 else 'gray'};")
 
+                #setup row
                 with ui.row().classes("w-full items-center"):
                     athlete_select = ui.select(athlete_options, label="Athlete", value=1).classes("w-50")
                     bicycle_select = ui.select(bicycle_options, label="Bike", value=1).classes("w-50")
@@ -719,6 +721,7 @@ async def page():
                     ui.space()
                     ui.button("Set up", on_click=setup)
 
+                #plan row
                 with ui.row().classes("w-full items-center"):
                     training_plan_select = ui.select(training_plan_options, label="Training Plan", value=1).classes("w-50")
                     
@@ -817,6 +820,13 @@ async def page():
                     "chart": echart,
                     "rendered_version": data_version[key],
                 }
+                
+                def clear_data(k=key):
+                    for field in live_data[k]:
+                        live_data[k][field].clear()
+                    data_version[k] += 1
+                    ui.notify(f"Cleared data for {k}", color="info")
+                ui.button("Clear Data", on_click=lambda k=key: clear_data(k))
 
     def refresh_charts() -> None:
         for ergo_key, state in chart_state.items():
