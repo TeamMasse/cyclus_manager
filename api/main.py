@@ -40,7 +40,7 @@ class ErgometerFileHandler(FileSystemEventHandler):
         # Ignore the output /data/fit directory, temp lftp files, and non-XML files
         if FIT_OUTPUT_DIR in str(path) or path.name.startswith("."):
             return
-        if path.suffix.lower() in {".xml", ".c2"}:  # adjust extension if needed
+        if path.suffix.lower() in {".c2d"}:  # adjust extension if needed
             self.loop.call_soon_threadsafe(self.queue.put_nowait, str(path))
 
     def on_closed(self, event):
@@ -222,7 +222,7 @@ async def lifespan(app: FastAPI):
 
     # Optional: catch any files synced while the api container was down
     for existing in Path(WATCH_DIR).rglob("*"):
-        if existing.is_file() and FIT_OUTPUT_DIR not in str(existing) and existing.suffix.lower() in {".xml", ".c2d"}:
+        if existing.is_file() and FIT_OUTPUT_DIR not in str(existing) and existing.suffix.lower() in {".c2d"}:
             expected_fit = Path(str(existing).replace(WATCH_DIR, FIT_OUTPUT_DIR, 1)).with_suffix(".fit")
             if not expected_fit.exists():
                 queue.put_nowait(str(existing))
