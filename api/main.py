@@ -2,6 +2,7 @@ import os
 import gzip
 from datetime import datetime, timedelta
 import psycopg
+from psycopg import sql
 from contextlib import asynccontextmanager
 import asyncio
 import json
@@ -354,11 +355,45 @@ def list_users():
             rows = cur.fetchall()
     return [{"id": row[0], "first_name": row[1], "last_name": row[2], "date_of_birth": row[3], "gender": row[4], "body_weight_kg": row[5], "body_height_m": row[6], "drag_area_m2": row[7], "drag_coefficient": row[8]} for row in rows]
 
+
+def insert_with_sequence_recovery(conn, cur, table_name, query, values):
+    try:
+        with conn.transaction():
+            cur.execute(query, values)
+    except psycopg.errors.UniqueViolation as exc:
+        if exc.diag.constraint_name != f"{table_name}_pkey":
+            raise
+
+        cur.execute(
+            sql.SQL("LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE;").format(
+                sql.Identifier(table_name)
+            )
+        )
+        cur.execute(
+            sql.SQL(
+                """
+                SELECT setval(
+                    pg_get_serial_sequence(%s, 'id'),
+                    COALESCE(MAX(id), 1),
+                    MAX(id) IS NOT NULL
+                )
+                FROM {};
+                """
+            ).format(sql.Identifier(table_name)),
+            (table_name,),
+        )
+        cur.execute(query, values)
+    return cur.fetchone()[0]
+
+
 @app.post("/users")
 def create_user(user: dict):
     with psycopg.connect(ENV_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute(
+            user_id = insert_with_sequence_recovery(
+                conn,
+                cur,
+                "users",
                 '''
                 INSERT INTO users
                 ("first_name", "last_name", "date_of_birth", "gender", "body_weight_kg", "body_height_m", "drag_area_m2", "drag_coefficient")
@@ -376,7 +411,6 @@ def create_user(user: dict):
                     user["drag_coefficient"],
                 ),
             )
-            user_id = cur.fetchone()[0]
             conn.commit()
     return {"id": user_id, **user}
 
@@ -425,7 +459,10 @@ def list_bicycles():
 def create_bicycle(bicycle: dict):
     with psycopg.connect(ENV_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute(
+            bicycle_id = insert_with_sequence_recovery(
+                conn,
+                cur,
+                "bicycles",
                 '''
                 INSERT INTO bicycles
                 ("label", "wheel_size_m", "crank_length_m", "weight_kg", "chainring_size", "sprocket_size")
@@ -438,10 +475,9 @@ def create_bicycle(bicycle: dict):
                     bicycle["crank_length_m"],
                     bicycle["weight_kg"],
                     bicycle["chainring_size"],
-                    bicycle["sprocket_size"]
+                    bicycle["sprocket_size"],
                 ),
             )
-            bicycle_id = cur.fetchone()[0]
             conn.commit()
     return {"id": bicycle_id, **bicycle}
 
@@ -488,7 +524,10 @@ def list_training_plans():
 def create_training_plan(plan: dict):
     with psycopg.connect(ENV_DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute(
+            plan_id = insert_with_sequence_recovery(
+                conn,
+                cur,
+                "training_plans",
                 '''
                 INSERT INTO training_plans
                 ("label", "plan", "duration_s")
@@ -498,10 +537,9 @@ def create_training_plan(plan: dict):
                 (
                     plan["label"],
                     plan["plan"],
-                    plan["duration_s"]
+                    plan["duration_s"],
                 ),
             )
-            plan_id = cur.fetchone()[0]
             conn.commit()
     return {"id": plan_id, **plan}
 
