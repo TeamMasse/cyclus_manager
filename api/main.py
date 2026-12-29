@@ -449,11 +449,18 @@ def delete_user(user_id: int):
 
 @app.get("/bicycles")
 def list_bicycles():
-    with psycopg.connect(ENV_DATABASE_URL) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM bicycles;")
-            rows = cur.fetchall()
-    return [{"id": row[0], "label": row[1], "wheel_size_m": row[2], "crank_length_m": row[3], "weight_kg": row[4], "chainring_size": row[5], "sprocket_size": row[6]} for row in rows]
+    try:
+        with psycopg.connect(ENV_DATABASE_URL) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM bicycles;")
+                rows = cur.fetchall()
+        return [{"id": row[0], "label": row[1], "wheel_size_m": row[2], "crank_length_m": row[3], "weight_kg": row[4], "chainring_size": row[5], "sprocket_size": row[6]} for row in rows]
+    except psycopg.Error as error:
+        print(f"Database error while fetching bicycles: {error!r}", flush=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Database error while fetching bicycles",
+        ) from None
 
 @app.post("/bicycles")
 def create_bicycle(bicycle: dict):
